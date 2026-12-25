@@ -33,7 +33,7 @@ Small releases every 6-12 months.
 - [ ] Run tests on MicroPython in CI, not only CPython
 - [ ] Prefer `asyncio` over `uasyncio`
 - [ ] Move from `ifconfig()` to `ipconfig()`, with a fallback for older firmware
-- [ ] Rebuild the ESP8266 package after changing `wifi_manager.py`: `mpy-cross -s wifi_manager.py -o esp8266/wifi_manager.mpy wifi_manager/wifi_manager.py`
+- [ ] Rebuild the ESP8266 package after changing `wifi_manager.py`, using the version CI pins: `pip install mpy-cross==1.29.0.post2`, then `mpy-cross -s wifi_manager.py -o esp8266/wifi_manager.mpy wifi_manager/wifi_manager.py`
 - [ ] Smoke-test an ESP32, an ESP8266 and a Pico W
 
 ---
