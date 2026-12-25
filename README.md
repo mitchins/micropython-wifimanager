@@ -19,7 +19,19 @@ import mip
 mip.install("github:mitchins/micropython-wifimanager")
 ```
 
-You can also copy `wifi_manager/wifi_manager.py` to the board by hand. The examples below that
+**ESP8266:** the source file is too big for this board to load, so install a compiled copy instead.
+Remove any `wifi_manager.py` from the board first, as it would be used in preference.
+
+```bash
+pip install mpy-cross mpremote
+mpy-cross wifi_manager/wifi_manager.py
+mpremote fs mkdir :/lib   # skip if it already exists
+mpremote fs cp wifi_manager/wifi_manager.mpy :/lib/wifi_manager.mpy
+```
+
+This leaves about 15 KB of RAM free on a D1 mini, before your own code and WiFi activity.
+
+On other boards you can also copy `wifi_manager/wifi_manager.py` over by hand. The examples below that
 `import logging` also need `mip.install("logging")`; WifiManager itself works without it.
 
 #### Test Start
@@ -127,6 +139,7 @@ A sample configuration may look like this:
 	* hidden - optional, set to `true` if the network doesn't broadcast its name. It is then tried even when a scan doesn't find it, which takes up to 5 seconds when it is out of range
 * **access_point**: the details for the access point (AP) of this device
 	* config - the keys for the AP config, exactly as per the micropython documentation
+		* If you set a `password` (8 to 63 characters), the AP uses WPA2 unless you also set `authmode`. If the board rejects these settings, the AP stays off rather than starting unsecured
 	* enables_webrepl - a boolean value to indicate if ceating this network desires webrepl being started
 	* start_policy - A policy from the below list to indicate when to enable the AP
 		* 'always' - regardless of the connection to any base station, AP will be started
@@ -154,7 +167,7 @@ Here's an example of how to use the WifiManager.
 
 The WifiManager can be run asynchronously, via the cooperative scheduling that micropthon has in uasyncio. If you call `WifiManager.start_managing()` as follows, it will ensure that periodically the network status is scanned, and connection will be re-established as per preferences as needed.
 
-Your other tasks keep running while it waits for a connection. The network scan itself still pauses them briefly, as MicroPython has no asynchronous scan. To connect once from your own async code, use `await WifiManager.setup_network_async()` rather than `setup_network()`, which blocks.
+Your other tasks keep running while it waits for a connection. The network scan itself still pauses them (about 2.5 seconds on an ESP32-C3), as MicroPython has no asynchronous scan. To connect once from your own async code, use `await WifiManager.setup_network_async()` rather than `setup_network()`, which blocks.
 
 	import uasyncio as asyncio
 	import logging
