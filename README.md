@@ -23,6 +23,8 @@ mip.install("github:mitchins/micropython-wifimanager")
 Remove any `wifi_manager.py` from the board first, as it would be used in preference.
 
 ```bash
+git clone https://github.com/mitchins/micropython-wifimanager
+cd micropython-wifimanager
 pip install mpy-cross mpremote
 mpy-cross wifi_manager/wifi_manager.py
 mpremote fs mkdir :/lib   # skip if it already exists
@@ -139,7 +141,7 @@ A sample configuration may look like this:
 	* hidden - optional, set to `true` if the network doesn't broadcast its name. It is then tried even when a scan doesn't find it, which takes up to 5 seconds when it is out of range
 * **access_point**: the details for the access point (AP) of this device
 	* config - the keys for the AP config, exactly as per the micropython documentation
-		* If you set a `password` (8 to 63 characters), the AP uses WPA2 unless you also set `authmode`. If the board rejects these settings, the AP stays off rather than starting unsecured
+		* If you set a `password` (8 to 63 characters), the AP uses WPA2 unless you also set `authmode` or `security`. If the board rejects these settings, the AP stays off rather than starting unsecured
 	* enables_webrepl - a boolean value to indicate if ceating this network desires webrepl being started
 	* start_policy - A policy from the below list to indicate when to enable the AP
 		* 'always' - regardless of the connection to any base station, AP will be started
