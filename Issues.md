@@ -9,10 +9,10 @@ Small releases every 6-12 months.
 | Issue | Status |
 |---|---|
 | #13 Install with `mip` | Code done; needs a board install and a PyPI release |
-| #14 Stop blocking other asyncio tasks | Code done; needs ESP32 and Pico W checks |
-| #15 Hidden networks | Code done; needs ESP32 and Pico W checks |
+| #14 Stop blocking other asyncio tasks | Works on ESP32-C3 and ESP8266; needs a Pico W check |
+| #15 Hidden networks | Fallback works on ESP32-C3 and ESP8266; needs a real hidden network |
 | #16 Start the fallback AP when the scan fails | Code done |
-| #17 Check the AP is encrypted when only a password is set | Not started; needs hardware |
+| #17 AP is open when only a password is set | Fixed and checked on ESP32-C3; ESP8266 was already encrypted |
 
 ## 1.2: Network identity
 

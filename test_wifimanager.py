@@ -790,3 +790,33 @@ class WifiManagerHelperTests(unittest.TestCase):
         run_async(serve())
 
         self.assertEqual(len(setups), 2)
+
+    def test_access_point_password_implies_wpa2(self):
+        secure = self.manager._secure_ap_settings
+        with patch.object(fake_network, "AUTH_WPA2_PSK", 3, create=True):
+            self.assertEqual(secure({"password": "secret123"})["authmode"], 3)
+            self.assertEqual(secure({"key": "secret123"})["authmode"], 3)
+            self.assertEqual(secure({"password": "secret123", "authmode": 0})["authmode"], 0)
+            self.assertNotIn("authmode", secure({"password": "secret123", "security": 4}))
+            self.assertNotIn("authmode", secure({"essid": "Open"}))
+            self.assertNotIn("authmode", secure({"password": ""}))
+        # Boards without the constant, such as the Pico W, are left alone
+        self.assertNotIn("authmode", secure({"password": "secret123"}))
+
+    def test_recovery_access_point_is_encrypted(self):
+        self.manager.config_file = "/tmp/definitely-missing-wifimanager-config.json"
+        with patch.object(fake_network, "AUTH_WPA2_PSK", 3, create=True):
+            with patch.object(self.manager, "start_config_server"):
+                self.manager.setup_network()
+        self.assertEqual(fake_network.WLAN(fake_network.AP_IF).config("authmode"), 3)
+
+    def test_access_point_is_off_when_settings_are_rejected(self):
+        self._use_config([])
+        access_point = fake_network.WLAN(fake_network.AP_IF)
+        events = []
+        self.manager._connection_callbacks = [lambda event, **kwargs: events.append(event)]
+        for error in (OSError("Wifi Invalid Password"), RuntimeError("Wifi Invalid Password")):
+            with patch.object(access_point, "config", side_effect=error):
+                self.assertFalse(self.manager.setup_network())
+            self.assertFalse(access_point.active())
+        self.assertNotIn("ap_started", events)

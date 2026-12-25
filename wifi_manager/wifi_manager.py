@@ -560,6 +560,21 @@ loadConfig();
         except (AttributeError, TypeError, ValueError) as error:
             log.warning(f"Failed to notify AP start: {error}")
 
+    @staticmethod
+    def _secure_ap_settings(ap_settings):
+        """Use WPA2 when a password is set without a security mode
+
+        The ESP32 otherwise ignores the password and starts an open network.
+        """
+        settings = dict(ap_settings)
+        has_password = settings.get("password") or settings.get("key")
+        has_mode = "authmode" in settings or "security" in settings
+        # Only ESP boards have this constant; the Pico W secures its access point itself
+        wpa2 = getattr(network, "AUTH_WPA2_PSK", None)
+        if has_password and not has_mode and wpa2 is not None:
+            settings["authmode"] = wpa2
+        return settings
+
     @classmethod
     def _configure_access_point(cls):
         cls._ap_start_policy = cls.ap_config.get("start_policy", "never")
@@ -572,12 +587,22 @@ loadConfig();
                 log.info("Enabling your access point...")
                 ap_settings = cls.ap_config.get("config", {})
                 if ap_settings:
-                    access_point.config(**ap_settings)
+                    cls._apply_access_point_settings(access_point, ap_settings)
                 cls.webrepl_triggered = cls.ap_config.get("enables_webrepl", False)
                 cls._notify_access_point_started(ap_settings)
             access_point.active(should_start_ap)
-        except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
+        except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             log.error("Failed to configure access point: {}".format(error))
+
+    @classmethod
+    def _apply_access_point_settings(cls, access_point, ap_settings):
+        try:
+            access_point.config(**cls._secure_ap_settings(ap_settings))
+        except (OSError, RuntimeError, TypeError, ValueError):
+            # Don't leave it running with default settings, which may be an open network
+            log.error("Access point settings rejected, so it is off. Passwords need 8 to 63 characters")
+            access_point.active(False)
+            raise
 
     @classmethod
     def _start_webrepl_if_requested(cls):
