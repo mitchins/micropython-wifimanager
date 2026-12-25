@@ -10,27 +10,31 @@ Small releases every 6-12 months.
 |---|---|
 | #13 Install with `mip` | Code done; needs a board install and a PyPI release |
 | #14 Stop blocking other asyncio tasks | Works on ESP32-C3 and ESP8266; needs a Pico W check |
-| #15 Hidden networks | Fallback works on ESP32-C3 and ESP8266; needs a real hidden network |
+| #15 Hidden networks | ESP8266 joins a hidden ESP32-C3 network; an ESP32-C3 could not reliably join a hidden ESP8266 one, even without this library, so it needs a check against a real router |
 | #16 Start the fallback AP when the scan fails | Code done |
 | #17 AP is open when only a password is set | Fixed and checked on ESP32-C3; ESP8266 was already encrypted |
+| #20 ESP8266 cannot load the source file | Compiled `mip` package added; reducing memory use is left for 1.2 |
 
 ## 1.2: Network identity
 
 - [ ] Hostname setting
 - [ ] Optional static IP per network
 - [ ] WiFi power-saving setting (`pm`)
+- [ ] Reduce memory use on the ESP8266, such as an optional config server module
 
 ## 1.3: Link health
 
 - [ ] Optional connectivity check that reconnects a dead link
 - [ ] Optional move to a stronger access point
+- [ ] Callback when the number of devices on the access point changes (an app can forward it to MQTT)
 
 ## Every release
 
 - [ ] Run tests on MicroPython in CI, not only CPython
 - [ ] Prefer `asyncio` over `uasyncio`
 - [ ] Move from `ifconfig()` to `ipconfig()`, with a fallback for older firmware
-- [ ] Smoke-test one ESP32 and one Pico W
+- [ ] Rebuild the ESP8266 package after changing `wifi_manager.py`, using the version CI pins: `pip install mpy-cross==1.29.0.post2`, then `mpy-cross -s wifi_manager.py -o esp8266/wifi_manager.mpy wifi_manager/wifi_manager.py`
+- [ ] Smoke-test an ESP32, an ESP8266 and a Pico W
 
 ---
 
