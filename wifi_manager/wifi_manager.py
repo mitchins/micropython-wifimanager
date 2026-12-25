@@ -675,12 +675,22 @@ loadConfig();
         )
 
     @classmethod
+    def _stop_pending_connection(cls):
+        """Stop an unfinished connection attempt, as some boards can't scan during one"""
+        try:
+            if not cls.wlan().isconnected():
+                cls.wlan().disconnect()
+        except OSError as error:
+            log.debug("Could not stop the previous connection attempt: {}".format(error))
+
+    @classmethod
     def _begin_setup(cls):
         """Load the config and scan, returning the networks worth trying"""
         cls._setup_generation += 1
         cls._load_config()
         cls.webrepl_triggered = False  # Until something wants it
         cls.wlan().active(True)
+        cls._stop_pending_connection()
         # A failed scan (None) still allows hidden networks and the access point
         return cls._build_connection_candidates(cls._scan_available_networks() or [])
 
@@ -883,7 +893,11 @@ loadConfig();
 
                 if cls._reconfigure_pending:
                     cls._reconfigure_pending = False
-                    await cls.setup_network_async()
+                    try:
+                        await cls.setup_network_async()
+                    except Exception as e:
+                        # Keep serving, so that a bad config can be corrected
+                        log.warning(f"Network setup after config change failed: {e}")
 
             log.info("Config server stopped")
             

@@ -8,7 +8,7 @@ import sys
 import re
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from test import network as fake_network
 from test import webrepl as fake_webrepl
@@ -739,3 +739,50 @@ class WifiManagerHelperTests(unittest.TestCase):
         with patch.object(self.manager, "_http_timeout_ms", 0):
             with self.assertRaises(OSError):
                 run_async(self.manager._retry_socket(never_ready, 1))
+
+    def test_setup_stops_unfinished_attempt_before_scanning(self):
+        self._use_config([])
+        interface = fake_network.WLAN(fake_network.STA_IF)
+        for connected, expected in ((False, ["disconnect", "scan"]), (True, ["scan"])):
+            interface.connected = connected
+            calls = []
+            with patch.object(interface, "disconnect", lambda: calls.append("disconnect")):
+                with patch.object(interface, "scan", lambda: calls.append("scan") or []):
+                    self.manager.setup_network()
+            self.assertEqual(calls, expected)
+
+    def test_setup_continues_when_disconnect_fails(self):
+        self._use_config([])
+        interface = fake_network.WLAN(fake_network.STA_IF)
+        with patch.object(interface, "disconnect", side_effect=OSError("boom")):
+            self.assertFalse(self.manager.setup_network())
+        self.assertTrue(fake_network.WLAN(fake_network.AP_IF).active())
+
+    def test_config_server_survives_failed_setup_after_save(self):
+        import socket
+        listener = MagicMock()
+        listener.accept.side_effect = lambda: (MagicMock(), "client")
+        setups = []
+
+        async def failing_setup():
+            setups.append(1)
+            if len(setups) == 2:
+                self.manager._config_server_enabled = False
+            raise TypeError("bad password type")
+
+        async def read_request(_conn):
+            self.manager._reconfigure_pending = True
+            return "request"
+
+        async def send_response(_conn, _response):
+            return None
+
+        self.manager._config_server_enabled = True
+        with patch.object(socket, "socket", return_value=listener), \
+                patch.object(self.manager, "_read_http_request", read_request), \
+                patch.object(self.manager, "_send_http_response", send_response), \
+                patch.object(self.manager, "_handle_config_request", return_value=""), \
+                patch.object(self.manager, "setup_network_async", failing_setup):
+            run_async(self.manager._run_config_server())
+
+        self.assertEqual(len(setups), 2)
