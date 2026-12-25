@@ -48,6 +48,9 @@ class StaIf(AbstractNetwork):
                 return
         self.connected = False
 
+    def disconnect(self):
+        self.connected = False
+
     def scan(self):
         return self.scan_results
 

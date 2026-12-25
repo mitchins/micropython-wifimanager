@@ -1,4 +1,42 @@
-# GitHub Issues Status & Response Plan
+# Roadmap
+
+Small releases every 6-12 months.
+
+## 1.1: Reliability and install
+
+"Code done" means implemented and tested off-device; the hardware checks are still open.
+
+| Issue | Status |
+|---|---|
+| #13 Install with `mip` | Code done; needs a board install and a PyPI release |
+| #14 Stop blocking other asyncio tasks | Code done; needs ESP32 and Pico W checks |
+| #15 Hidden networks | Code done; needs ESP32 and Pico W checks |
+| #16 Start the fallback AP when the scan fails | Code done |
+| #17 Check the AP is encrypted when only a password is set | Not started; needs hardware |
+
+## 1.2: Network identity
+
+- [ ] Hostname setting
+- [ ] Optional static IP per network
+- [ ] WiFi power-saving setting (`pm`)
+
+## 1.3: Link health
+
+- [ ] Optional connectivity check that reconnects a dead link
+- [ ] Optional move to a stronger access point
+
+## Every release
+
+- [ ] Run tests on MicroPython in CI, not only CPython
+- [ ] Prefer `asyncio` over `uasyncio`
+- [ ] Move from `ifconfig()` to `ipconfig()`, with a fallback for older firmware
+- [ ] Smoke-test one ESP32 and one Pico W
+
+---
+
+# Archive: 1.0 issue responses and test plan
+
+All issues below are closed. The `upip` steps no longer apply to current MicroPython.
 
 ## Ready for Closure (Fixed in develop branch)
 

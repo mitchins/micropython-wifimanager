@@ -1,0 +1,7 @@
+{
+  "urls": [
+    ["wifi_manager.py", "wifi_manager/wifi_manager.py"]
+  ],
+  "deps": [],
+  "version": "1.0.3"
+}

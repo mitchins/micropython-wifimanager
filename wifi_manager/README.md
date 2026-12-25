@@ -4,9 +4,27 @@
 
 A simple network configuration utility for MicroPython on boards such as ESP8266 and ESP32.
 
+#### Install
+
+From a computer, with the board connected over USB:
+
+```bash
+mpremote mip install github:mitchins/micropython-wifimanager
+```
+
+Or in the REPL of a board that is already online:
+
+```python
+import mip
+mip.install("github:mitchins/micropython-wifimanager")
+```
+
+You can also copy `wifi_manager/wifi_manager.py` to the board by hand. The examples below that
+`import logging` also need `mip.install("logging")`; WifiManager itself works without it.
+
 #### Test Start
 
-Upload wifi_manager.py and your networks.json, then in the REPL:
+Upload your networks.json, then in the REPL:
 
 ```python
 # simple_test.py — copy to board and run in REPL
@@ -106,6 +124,7 @@ A sample configuration may look like this:
 	* SSID - the name of the access point
 	* password - the clear-text password to use
 	* enables_webrepl - a boolean value to indicate if connection to this network desires webrepl being started
+	* hidden - optional, set to `true` if the network doesn't broadcast its name. It is then tried even when a scan doesn't find it, which takes up to 5 seconds when it is out of range
 * **access_point**: the details for the access point (AP) of this device
 	* config - the keys for the AP config, exactly as per the micropython documentation
 	* enables_webrepl - a boolean value to indicate if ceating this network desires webrepl being started
@@ -134,6 +153,8 @@ Here's an example of how to use the WifiManager.
 #### Asynchronous usage (event loop)
 
 The WifiManager can be run asynchronously, via the cooperative scheduling that micropthon has in uasyncio. If you call `WifiManager.start_managing()` as follows, it will ensure that periodically the network status is scanned, and connection will be re-established as per preferences as needed.
+
+Your other tasks keep running while it waits for a connection. The network scan itself still pauses them briefly, as MicroPython has no asynchronous scan. To connect once from your own async code, use `await WifiManager.setup_network_async()` rather than `setup_network()`, which blocks.
 
 	import uasyncio as asyncio
 	import logging
@@ -171,7 +192,7 @@ WifiManager.start_config_server("your-password")
 2. Open browser to `http://[device-ip]:8080`
 3. Enter username "admin" and your configured password
 4. Edit JSON configuration in the web interface
-5. Click "Save & Apply" to update and restart networking
+5. Click "Save & Apply". The page gets its reply first, then the device reconnects with the new settings
 
 **Features:**
 - Live JSON validation
@@ -209,7 +230,7 @@ WifiManager.start_managing()
 - `connected` - Successfully connected to a network (includes `ssid` and `ip`)
 - `disconnected` - Lost connection to network
 - `ap_started` - Access point was activated (includes `essid`)
-- `connection_failed` - All connection attempts failed (includes `attempted_networks`)
+- `connection_failed` - No network could be connected to, including when the scan itself failed (includes `attempted_networks`)
 
 **Features:**
 - Multiple callbacks supported
@@ -240,8 +261,8 @@ graph TD
     D1 --> G
     
     G --> H[Scan Available Networks]
-    H -- scan success --> I[Match & Rank Candidates]
-    H -- scan error --> M[Configure AP]
+    H -- scan success --> I[Match & Rank Candidates, plus unseen hidden networks]
+    H -- scan error --> I
     
     I --> J[Try Next Candidate]
     J -- has candidate --> K[Attempt Connection]
