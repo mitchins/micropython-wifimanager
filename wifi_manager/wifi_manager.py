@@ -504,6 +504,7 @@ loadConfig();
                 candidates.append({
                     "ssid": preferred_ssid,
                     "bssid": None,
+                    "attempts": 20,  # These often only connect on the board's own retry
                     "password": preference.get("password", ""),
                     "enables_webrepl": preference.get("enables_webrepl", False),
                 })
@@ -526,6 +527,7 @@ loadConfig();
                 ssid=connection_data["ssid"],
                 password=connection_data["password"],
                 bssid=connection_data["bssid"],
+                attempts=connection_data.get("attempts", 10),
             ):
                 continue
             cls._candidate_connected(connection_data)
@@ -775,11 +777,12 @@ loadConfig();
             return None
 
     @classmethod
-    def connect_to(cls, *, ssid, password, **kwargs) -> bool:
+    def connect_to(cls, *, ssid, password, attempts=10, **kwargs) -> bool:
+        """Connect to one network, checking every 500ms up to `attempts` times"""
         if not cls._start_connection(ssid, password, **kwargs):
             return False
 
-        for _ in range(0, 10):  # Wait a maximum of 10 times (10 * 500ms = 5 seconds) for success
+        for _ in range(attempts):
             state = cls._poll_connection(ssid)
             if state is not False:
                 return bool(state)
@@ -795,7 +798,7 @@ loadConfig();
         ):
             return False
 
-        for _ in range(0, 10):  # The same 5 second limit as connect_to
+        for _ in range(connection_data.get("attempts", 10)):
             state = cls._poll_connection(ssid)
             if state is not False:
                 return bool(state)

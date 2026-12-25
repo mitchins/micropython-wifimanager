@@ -3,12 +3,18 @@ import asyncio
 import base64
 import json
 import os
+import subprocess
 import unittest
 import sys
 import re
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+try:
+    import mpy_cross
+except ImportError:
+    mpy_cross = None
 
 from test import network as fake_network
 from test import webrepl as fake_webrepl
@@ -60,11 +66,27 @@ class SchedulerTests(unittest.TestCase):
         self.assertRegex(setup, rf"(?m)^version = ['\"]{re.escape(version)}['\"]$")
         self.assertIn("version = version", setup)
 
-        with open(TEST_ROOT / "package.json", "r") as package_file:
-            package = json.load(package_file)
-        self.assertEqual(package["version"], version)
-        for _target, source in package["urls"]:
-            self.assertTrue((TEST_ROOT / source).is_file(), source)
+        for package_dir in (TEST_ROOT, TEST_ROOT / "esp8266"):
+            with open(package_dir / "package.json", "r") as package_file:
+                package = json.load(package_file)
+            self.assertEqual(package["version"], version)
+            for _target, source in package["urls"]:
+                self.assertTrue((package_dir / source).is_file(), source)
+
+    @unittest.skipIf(mpy_cross is None, "mpy-cross is not installed")
+    def test_compiled_package_matches_source(self):
+        with tempfile.TemporaryDirectory() as build_dir:
+            built = Path(build_dir) / "wifi_manager.mpy"
+            subprocess.run(
+                [mpy_cross.mpy_cross, "-s", "wifi_manager.py", "-o", str(built),
+                 str(TEST_ROOT / "wifi_manager" / "wifi_manager.py")],
+                check=True,
+            )
+            self.assertEqual(
+                built.read_bytes(),
+                (TEST_ROOT / "esp8266" / "wifi_manager.mpy").read_bytes(),
+                "Rebuild esp8266/wifi_manager.mpy with mpy-cross, as described in Issues.md",
+            )
 
 
 class FakeReceiveConnection:
@@ -690,8 +712,17 @@ class WifiManagerHelperTests(unittest.TestCase):
             with patch.object(self.manager, "_sleep_ms") as blocking_sleep:
                 self.assertFalse(run_async(self.manager.setup_network_async()))
 
-        self.assertEqual(sleeps, [500] * 10)
+        self.assertEqual(sleeps, [500] * 20)
         blocking_sleep.assert_not_called()
+
+    def test_hidden_networks_get_longer_to_connect(self):
+        self._use_config([{"ssid": "Quiet", "password": "secret", "hidden": True}])
+        with patch.object(self.manager, "_sleep_ms") as blocking_sleep:
+            self.assertFalse(self.manager.setup_network())
+            self.assertEqual(blocking_sleep.call_count, 20)
+            blocking_sleep.reset_mock()
+            self.manager.connect_to(ssid="Absent", password="secret", bssid=None)
+            self.assertEqual(blocking_sleep.call_count, 10)
 
     def test_newer_setup_supersedes_one_still_waiting(self):
         self._use_config([{"ssid": "Quiet", "password": "secret", "hidden": True}])
