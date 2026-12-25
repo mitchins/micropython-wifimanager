@@ -11,7 +11,7 @@ and only start the access point if we can't connect to a known access point ours
 When several access points share a name they are tried by BSSID, strongest signal first.
 
 """
-__version__ = "1.0.3"
+__version__ = "1.1.0"
 
 import json
 import time

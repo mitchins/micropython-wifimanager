@@ -2,18 +2,18 @@
 
 Small releases every 6-12 months.
 
-## 1.1: Reliability and install
+## 1.1: Reliability and install (done)
 
-"Code done" means implemented and tested off-device; the hardware checks are still open.
-
-| Issue | Status |
+| Issue | Checked on |
 |---|---|
-| #13 Install with `mip` | Code done; needs a board install and a PyPI release |
-| #14 Stop blocking other asyncio tasks | Works on ESP32-C3 and ESP8266; needs a Pico W check |
-| #15 Hidden networks | ESP8266 joins a hidden ESP32-C3 network; an ESP32-C3 could not reliably join a hidden ESP8266 one, even without this library, so it needs a check against a real router |
-| #16 Start the fallback AP when the scan fails | Code done |
-| #17 AP is open when only a password is set | Fixed and checked on ESP32-C3; ESP8266 was already encrypted |
-| #20 ESP8266 cannot load the source file | Compiled `mip` package added; reducing memory use is left for 1.2 |
+| #13 Install with `mip` | D1 mini |
+| #14 Stop blocking other asyncio tasks | ESP32-C3, D1 mini |
+| #15 Hidden networks | ESP32-C3 with a UniFi access point, D1 mini with an ESP32-C3 |
+| #16 Start the fallback AP when the scan fails | Simulated failure only |
+| #17 Encrypt the AP when only a password is set | ESP32-C3; the D1 mini was already encrypted |
+| #20 Compiled package for the ESP8266 | D1 mini |
+
+Not yet checked on a Pico W.
 
 ## 1.2: Network identity
 
