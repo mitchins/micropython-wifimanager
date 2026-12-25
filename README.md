@@ -20,6 +20,7 @@ mip.install("github:mitchins/micropython-wifimanager")
 ```
 
 **ESP8266:** the source file is too big for this board to load, so install a compiled copy instead.
+This needs MicroPython 1.19 or later.
 Remove any `wifi_manager.py` from the board first, as it would be used in preference.
 
 ```bash
