@@ -12,7 +12,7 @@ except ImportError:
     # Fallback for environments without sdist_upip
     sdist_upip = None
 
-version = '1.0.3'
+version = '1.1.0'
 
 setup(
   name = 'micropython-wifimanager',
