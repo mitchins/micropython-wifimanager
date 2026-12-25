@@ -1,4 +1,5 @@
 """Unit tests for wifi_manager.py"""
+import asyncio
 import base64
 import json
 import os
@@ -28,6 +29,15 @@ FIXTURE_CONFIG_SERVER_PASSWORD = "alpha"
 FIXTURE_HOME_PASSWORD = "echo"
 FIXTURE_OFFICE_PASSWORD = "foxtrot"
 
+def run_async(coroutine):
+    # Unlike asyncio.run, this leaves the current event loop alone for other tests
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coroutine)
+    finally:
+        loop.close()
+
+
 # The tests
 
 class SchedulerTests(unittest.TestCase):
@@ -49,6 +59,12 @@ class SchedulerTests(unittest.TestCase):
             setup = setup_file.read()
         self.assertRegex(setup, rf"(?m)^version = ['\"]{re.escape(version)}['\"]$")
         self.assertIn("version = version", setup)
+
+        with open(TEST_ROOT / "package.json", "r") as package_file:
+            package = json.load(package_file)
+        self.assertEqual(package["version"], version)
+        for _target, source in package["urls"]:
+            self.assertTrue((TEST_ROOT / source).is_file(), source)
 
 
 class FakeReceiveConnection:
@@ -474,9 +490,9 @@ class WifiManagerHelperTests(unittest.TestCase):
             b"POST /config HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\nhe",
             b"llo",
         )
-        received = self.manager._read_http_request(FakeReceiveConnection(request))
+        received = run_async(self.manager._read_http_request(FakeReceiveConnection(request)))
         sender = FakeSendConnection(max_chunk_size=4)
-        self.manager._send_http_response(sender, "HTTP/1.1 200 OK\r\n\r\nhello")
+        run_async(self.manager._send_http_response(sender, "HTTP/1.1 200 OK\r\n\r\nhello"))
 
         self.assertIn("Content-Length: 5", received)
         self.assertTrue(received.endswith("hello"))
@@ -489,7 +505,7 @@ class WifiManagerHelperTests(unittest.TestCase):
             b"lo",
         )
 
-        received = self.manager._read_http_request(FakeReceiveConnection(request))
+        received = run_async(self.manager._read_http_request(FakeReceiveConnection(request)))
 
         self.assertIn("Content-Length: 5", received)
         self.assertTrue(received.endswith("hello"))
@@ -499,7 +515,7 @@ class WifiManagerHelperTests(unittest.TestCase):
             b"POST /config HTTP/1.1\r\nContent-Length: nope\r\n\r\n",
         )
 
-        received = self.manager._read_http_request(FakeReceiveConnection(request))
+        received = run_async(self.manager._read_http_request(FakeReceiveConnection(request)))
 
         self.assertIn("Content-Length: nope", received)
 
@@ -512,10 +528,10 @@ class WifiManagerHelperTests(unittest.TestCase):
             b"x" * 128,
         )
         with self.assertRaises(ValueError):
-            self.manager._read_http_request(FakeReceiveConnection(oversized))
+            run_async(self.manager._read_http_request(FakeReceiveConnection(oversized)))
 
     def test_read_http_request_returns_empty_when_connection_closes_immediately(self):
-        self.assertEqual(self.manager._read_http_request(FakeReceiveConnection([])), "")
+        self.assertEqual(run_async(self.manager._read_http_request(FakeReceiveConnection([]))), "")
 
     def test_scan_available_networks_sorts_and_skips_invalid_entries(self):
         interface = fake_network.WLAN(fake_network.STA_IF)
@@ -619,3 +635,107 @@ class WifiManagerHelperTests(unittest.TestCase):
                 self.assertTrue(self.manager.connect_to(ssid="HomeNetwork", password="secret", bssid=None))
 
         sleep_ms.assert_called_once_with(500)
+
+    def test_hidden_network_is_tried_only_when_not_seen(self):
+        self.manager.preferred_networks = [
+            {"ssid": "Quiet", "password": "secret", "hidden": True},
+            {"ssid": "Absent", "password": "secret"},
+        ]
+        seen = {"ssid": "Quiet", "bssid": b"\x01\x02\x03\x04\x05\x06", "strength": -20}
+
+        unseen_candidates = self.manager._build_connection_candidates([])
+        seen_candidates = self.manager._build_connection_candidates([seen])
+
+        self.assertEqual([(c["ssid"], c["bssid"]) for c in unseen_candidates], [("Quiet", None)])
+        self.assertEqual([c["bssid"] for c in seen_candidates], [seen["bssid"]])
+
+    def _use_config(self, networks, start_policy="fallback"):
+        self.manager.config_file = self._make_temp_config({
+            "schema": 2,
+            "known_networks": networks,
+            "access_point": {"config": {"essid": "AP"}, "start_policy": start_policy},
+        })
+
+    def test_scan_failure_still_starts_fallback_access_point(self):
+        self._use_config([])
+        for setup in (
+            self.manager.setup_network,
+            lambda: run_async(self.manager.setup_network_async()),
+        ):
+            fake_network.DEBUG_RESET()
+            with patch.object(self.manager, "_scan_available_networks", return_value=None):
+                self.assertFalse(setup())
+            self.assertTrue(fake_network.WLAN(fake_network.AP_IF).active())
+
+    def test_setup_network_async_connects_and_notifies(self):
+        self._use_config([{"ssid": "Home", "password": "secret"}])
+        fake_network.WLAN(fake_network.STA_IF).scan_results = [
+            (b"Home", b"\x01\x02\x03\x04\x05\x06", 1, -40, 3, False),
+        ]
+        events = []
+        self.manager._connection_callbacks = [lambda event, **kwargs: events.append(event)]
+
+        self.assertTrue(run_async(self.manager.setup_network_async()))
+        self.assertEqual(events, ["connected"])
+
+    def test_waiting_for_a_connection_lets_other_tasks_run(self):
+        self._use_config([{"ssid": "Quiet", "password": "secret", "hidden": True}])
+        sleeps = []
+
+        async def record_sleep(duration_ms):
+            sleeps.append(duration_ms)
+            await asyncio.sleep(0)
+
+        with patch.object(self.manager, "_sleep_async_ms", record_sleep):
+            with patch.object(self.manager, "_sleep_ms") as blocking_sleep:
+                self.assertFalse(run_async(self.manager.setup_network_async()))
+
+        self.assertEqual(sleeps, [500] * 10)
+        blocking_sleep.assert_not_called()
+
+    def test_newer_setup_supersedes_one_still_waiting(self):
+        self._use_config([{"ssid": "Quiet", "password": "secret", "hidden": True}])
+        events = []
+        self.manager._connection_callbacks = [lambda event, **kwargs: events.append(event)]
+
+        async def newer_setup(_duration_ms):
+            self.manager._setup_generation += 1
+            fake_network.WLAN(fake_network.STA_IF).connected = True
+
+        with patch.object(self.manager, "_sleep_async_ms", newer_setup):
+            run_async(self.manager.setup_network_async())
+
+        self.assertEqual(events, [])
+
+    def test_saved_config_is_applied_after_the_response_when_server_runs(self):
+        self._use_config([])
+        self.manager._config_server_password = ""
+        self.manager._config_server_task = object()
+        body = json.dumps({"schema": 2, "known_networks": [], "access_point": {"essid": "New"}})
+
+        with patch.object(self.manager, "setup_network") as setup_network:
+            with patch.object(self.manager, "_reconfigure_pending", False):
+                response = self.manager._handle_config_request(
+                    self._auth_request("POST", "/config", "", body)
+                )
+                self.assertTrue(self.manager._reconfigure_pending)
+
+        self.assertIn("200 OK", response)
+        setup_network.assert_not_called()
+
+    def test_retry_socket_waits_then_times_out(self):
+        attempts = []
+
+        def not_ready(_argument):
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise OSError(11)
+            return b"data"
+
+        def never_ready(_argument):
+            raise OSError(11)
+
+        self.assertEqual(run_async(self.manager._retry_socket(not_ready, 1)), b"data")
+        with patch.object(self.manager, "_http_timeout_ms", 0):
+            with self.assertRaises(OSError):
+                run_async(self.manager._retry_socket(never_ready, 1))

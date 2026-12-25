@@ -8,9 +8,7 @@ It will go through the list of preferred networks, connecting to the ones it det
 Default behaviour is to always start the webrepl after setup,
 and only start the access point if we can't connect to a known access point ourselves.
 
-Future scope is to use BSSID instead of SSID when micropython allows it,
-this would allow multiple access points with the same name, and we can select by signal strength.
-
+When several access points share a name they are tried by BSSID, strongest signal first.
 
 """
 __version__ = "1.0.3"
@@ -63,6 +61,9 @@ class WifiManager:
     _config_server_task = None
     _connection_callbacks = []
     _last_connection_state = None
+    _setup_generation = 0  # Lets a newer setup supersede one that is still waiting
+    _reconfigure_pending = False
+    _http_timeout_ms = 5000
     _masked_password = "***"
     _max_request_bytes = 16384
     _http_status_ok = "200 OK"
@@ -168,7 +169,7 @@ loadConfig();
                 log.info("Network not connected: managing")
                 # Ignore connecting status for now.. ESP32 is a bit strange
                 # if status != network.STAT_CONNECTING: <- do not care yet
-                cls.setup_network()
+                await cls.setup_network_async()
             await asyncio.sleep(10)  # Pause 10 seconds between checks
 
     @classmethod
@@ -346,13 +347,29 @@ loadConfig();
         return body_length >= content_length
 
     @classmethod
-    def _read_http_request(cls, conn):
+    async def _retry_socket(cls, operation, argument):
+        """Run a non-blocking socket operation, yielding to other tasks until it is ready"""
+        waited_ms = 0
+        while True:
+            try:
+                return operation(argument)
+            except OSError as error:
+                # EAGAIN is 11 on MicroPython and Linux, 35 on macOS
+                if not error.args or error.args[0] not in (11, 35):
+                    raise
+                if waited_ms >= cls._http_timeout_ms:
+                    raise
+            await cls._sleep_async_ms(20)
+            waited_ms += 20
+
+    @classmethod
+    async def _read_http_request(cls, conn):
         content_length = 0
         data = b""
         header_end = -1
 
         while True:
-            chunk = conn.recv(512)
+            chunk = await cls._retry_socket(conn.recv, 512)
             if not chunk:
                 break
             data += chunk
@@ -365,11 +382,11 @@ loadConfig();
 
         return data.decode()
 
-    @staticmethod
-    def _send_http_response(conn, response):
+    @classmethod
+    async def _send_http_response(cls, conn, response):
         data = response.encode()
         while data:
-            sent = conn.send(data)
+            sent = await cls._retry_socket(conn.send, data)
             data = data[sent:]
 
     @staticmethod
@@ -471,12 +488,22 @@ loadConfig();
             preferred_ssid = preference.get("ssid")
             if preferred_ssid is None:
                 continue
+            found = False
             for network_info in available_networks:
                 if preferred_ssid != network_info["ssid"]:
                     continue
+                found = True
                 candidates.append({
                     "ssid": network_info["ssid"],
                     "bssid": network_info["bssid"],
+                    "password": preference.get("password", ""),
+                    "enables_webrepl": preference.get("enables_webrepl", False),
+                })
+            if not found and preference.get("hidden", False):
+                # Hidden networks don't announce their name, so try it unseen
+                candidates.append({
+                    "ssid": preferred_ssid,
+                    "bssid": None,
                     "password": preference.get("password", ""),
                     "enables_webrepl": preference.get("enables_webrepl", False),
                 })
@@ -501,11 +528,15 @@ loadConfig();
                 bssid=connection_data["bssid"],
             ):
                 continue
-            log.info("Successfully connected {0}".format(connection_data["ssid"]))
-            cls.webrepl_triggered = connection_data["enables_webrepl"]
-            cls._notify_connection_success(connection_data)
+            cls._candidate_connected(connection_data)
             return True
         return False
+
+    @classmethod
+    def _candidate_connected(cls, connection_data):
+        log.info("Successfully connected {0}".format(connection_data["ssid"]))
+        cls.webrepl_triggered = connection_data["enables_webrepl"]
+        cls._notify_connection_success(connection_data)
 
     @classmethod
     def _notify_connection_failure(cls, candidates):
@@ -619,7 +650,11 @@ loadConfig();
             )
 
         log.info("Configuration updated via web interface")
-        cls.setup_network()
+        if cls._config_server_task is not None:
+            # The running server reconnects once this response has been sent
+            cls._reconfigure_pending = True
+        else:
+            cls.setup_network()
         return cls._build_http_response(cls._http_status_ok, "Configuration updated successfully")
 
     @classmethod
@@ -640,18 +675,17 @@ loadConfig();
         )
 
     @classmethod
-    def setup_network(cls) -> bool:
+    def _begin_setup(cls):
+        """Load the config and scan, returning the networks worth trying"""
+        cls._setup_generation += 1
         cls._load_config()
-        # set things up
         cls.webrepl_triggered = False  # Until something wants it
         cls.wlan().active(True)
+        # A failed scan (None) still allows hidden networks and the access point
+        return cls._build_connection_candidates(cls._scan_available_networks() or [])
 
-        available_networks = cls._scan_available_networks()
-        if available_networks is None:
-            return False
-
-        candidates = cls._build_connection_candidates(available_networks)
-        connected = cls._connect_candidates(candidates)
+    @classmethod
+    def _finish_setup(cls, candidates, connected):
         if not connected:
             cls._notify_connection_failure(candidates)
 
@@ -662,21 +696,77 @@ loadConfig();
         return cls.wlan().isconnected()
 
     @classmethod
-    def connect_to(cls, *, ssid, password, **kwargs) -> bool:
+    def setup_network(cls) -> bool:
+        """Connect and configure, blocking until done. In async code use setup_network_async"""
+        candidates = cls._begin_setup()
+        return cls._finish_setup(candidates, cls._connect_candidates(candidates))
+
+    @classmethod
+    async def setup_network_async(cls) -> bool:
+        """As setup_network, but other tasks keep running while waiting for a connection
+
+        The network scan itself still blocks, as MicroPython has no asynchronous scan.
+        """
+        candidates = cls._begin_setup()
+        generation = cls._setup_generation
+        connected = False
+        for connection_data in candidates:
+            log.info("Attempting to connect to network {0}...".format(connection_data["ssid"]))
+            connected = await cls._connect_to_async(connection_data)
+            if generation != cls._setup_generation:
+                log.info("Network setup superseded by a newer one")
+                return cls.wlan().isconnected()
+            if connected:
+                cls._candidate_connected(connection_data)
+                break
+        return cls._finish_setup(candidates, connected)
+
+    @classmethod
+    def _start_connection(cls, ssid, password, **kwargs):
         try:
             cls.wlan().connect(ssid, password, **kwargs)
+            return True
         except OSError as e:
             log.error("Failed to initiate connection to {}: {}".format(ssid, e))
             return False
 
+    @classmethod
+    def _poll_connection(cls, ssid):
+        """True when connected, False to keep waiting, None if the check failed"""
+        try:
+            return bool(cls.wlan().isconnected())
+        except OSError as e:
+            log.warning("Connection check failed for {}: {}".format(ssid, e))
+            return None
+
+    @classmethod
+    def connect_to(cls, *, ssid, password, **kwargs) -> bool:
+        if not cls._start_connection(ssid, password, **kwargs):
+            return False
+
         for _ in range(0, 10):  # Wait a maximum of 10 times (10 * 500ms = 5 seconds) for success
-            try:
-                if cls.wlan().isconnected():
-                    return True
-            except OSError as e:
-                log.warning("Connection check failed for {}: {}".format(ssid, e))
-                break
+            state = cls._poll_connection(ssid)
+            if state is not False:
+                return bool(state)
             cls._sleep_ms(500)
+        return False
+
+    @classmethod
+    async def _connect_to_async(cls, connection_data):
+        ssid = connection_data["ssid"]
+        generation = cls._setup_generation
+        if not cls._start_connection(
+            ssid, connection_data["password"], bssid=connection_data["bssid"]
+        ):
+            return False
+
+        for _ in range(0, 10):  # The same 5 second limit as connect_to
+            state = cls._poll_connection(ssid)
+            if state is not False:
+                return bool(state)
+            await cls._sleep_async_ms(500)
+            if generation != cls._setup_generation:
+                return False
         return False
 
     @classmethod
@@ -757,9 +847,9 @@ loadConfig();
             import socket
             server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            server_socket.bind(('0.0.0.0', 8080))
+            server_socket.bind(socket.getaddrinfo('0.0.0.0', 8080)[0][-1])
             server_socket.listen(1)
-            server_socket.settimeout(1.0)  # Non-blocking with timeout
+            server_socket.settimeout(0)  # Never block the other tasks
             
             log.info("Config server started on port 8080")
             
@@ -767,22 +857,22 @@ loadConfig();
                 try:
                     conn, addr = server_socket.accept()
                 except OSError:
-                    # Timeout or no connection - yield control
+                    # No connection waiting - yield control
                     await cls._sleep_async_ms(100)
                     continue
 
                 try:
                     log.debug(f"Config server connection from {addr}")
 
-                    # Read request with timeout
-                    conn.settimeout(5.0)
-                    request = cls._read_http_request(conn)
+                    # Non-blocking: reads and writes yield while they wait
+                    conn.settimeout(0)
+                    request = await cls._read_http_request(conn)
 
                     # Handle request
                     response = cls._handle_config_request(request)
 
                     # Send response
-                    cls._send_http_response(conn, response)
+                    await cls._send_http_response(conn, response)
                 except Exception as e:
                     log.warning(f"Config server request error: {e}")
                 finally:
@@ -790,6 +880,10 @@ loadConfig();
                         conn.close()
                     except OSError:
                         pass
+
+                if cls._reconfigure_pending:
+                    cls._reconfigure_pending = False
+                    await cls.setup_network_async()
 
             log.info("Config server stopped")
             
