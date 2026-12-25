@@ -778,11 +778,15 @@ class WifiManagerHelperTests(unittest.TestCase):
             return None
 
         self.manager._config_server_enabled = True
-        with patch.object(socket, "socket", return_value=listener), \
-                patch.object(self.manager, "_read_http_request", read_request), \
-                patch.object(self.manager, "_send_http_response", send_response), \
-                patch.object(self.manager, "_handle_config_request", return_value=""), \
-                patch.object(self.manager, "setup_network_async", failing_setup):
-            run_async(self.manager._run_config_server())
+        async def serve():
+            # Patch inside the coroutine: the event loop needs real sockets to start
+            with patch.object(socket, "socket", return_value=listener), \
+                    patch.object(self.manager, "_read_http_request", read_request), \
+                    patch.object(self.manager, "_send_http_response", send_response), \
+                    patch.object(self.manager, "_handle_config_request", return_value=""), \
+                    patch.object(self.manager, "setup_network_async", failing_setup):
+                await self.manager._run_config_server()
+
+        run_async(serve())
 
         self.assertEqual(len(setups), 2)
